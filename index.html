@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tabata">
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icono-180.png">
+<title>Tabata</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: -apple-system, system-ui, sans-serif; background: #111; color: #fff;
+         user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  section { min-height: 100%; display: flex; flex-direction: column; justify-content: center;
+            align-items: center; gap: 16px; text-align: center;
+            padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
+  [hidden] { display: none !important; }
+  h1, h2 { margin: 0; }
+  .fila { width: 100%; max-width: 420px; background: #222; border-radius: 16px; padding: 12px 16px;
+          display: flex; align-items: center; justify-content: space-between; }
+  .fila span { color: #aaa; font-size: 15px; display: block; text-align: left; }
+  .fila b { font-size: 30px; display: block; text-align: left; font-variant-numeric: tabular-nums; }
+  button { font: inherit; color: #fff; border: 0; background: #3a3a3c; border-radius: 14px; cursor: pointer; }
+  .mm { width: 56px; height: 56px; font-size: 30px; margin-left: 8px; }
+  .grande { width: 100%; max-width: 420px; padding: 20px; font-size: 24px; font-weight: 700; background: #d92d20; }
+  #crono.preparacion { background: #b85c00; }
+  #crono.ejercicio { background: #c62828; }
+  #crono.descanso { background: #1b7f3b; }
+  #restante { font-size: min(52vw, 40vh); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  #serie { font-size: 28px; }
+  .controles { display: flex; gap: 24px; margin-top: 24px; }
+  .controles button { width: 130px; height: 72px; font-size: 20px; font-weight: 600; background: rgba(0,0,0,.35); }
+</style>
+</head>
+<body>
+<section id="ajustes">
+  <h1>Tabata</h1>
+  <div class="fila"><div><span>Ejercicio</span><b id="v-ejercicio"></b></div>
+    <div><button class="mm" data-k="ejercicio" data-d="-5" aria-label="Menos ejercicio">−</button><button class="mm" data-k="ejercicio" data-d="5" aria-label="Más ejercicio">+</button></div></div>
+  <div class="fila"><div><span>Descanso</span><b id="v-descanso"></b></div>
+    <div><button class="mm" data-k="descanso" data-d="-5" aria-label="Menos descanso">−</button><button class="mm" data-k="descanso" data-d="5" aria-label="Más descanso">+</button></div></div>
+  <div class="fila"><div><span>Series</span><b id="v-series"></b></div>
+    <div><button class="mm" data-k="series" data-d="-1" aria-label="Menos series">−</button><button class="mm" data-k="series" data-d="1" aria-label="Más series">+</button></div></div>
+  <div id="total"></div>
+  <button class="grande" id="empezar">EMPEZAR</button>
+</section>
+
+<section id="crono" hidden>
+  <h2 id="titulo"></h2>
+  <div id="restante"></div>
+  <div id="serie"></div>
+  <div class="controles">
+    <button id="parar">Parar</button>
+    <button id="pausa">Pausa</button>
+  </div>
+</section>
+
+<section id="final" hidden>
+  <h1>¡Completado!</h1>
+  <button class="grande" id="volver">Volver</button>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const limites = { ejercicio: [10, 600], descanso: [5, 600], series: [1, 50] };
+const ajustes = { ejercicio: 20, descanso: 10, series: 8 };
+try { Object.assign(ajustes, JSON.parse(localStorage.getItem('tabata') || '{}')); } catch (e) {}
+
+function pintarAjustes() {
+  $('v-ejercicio').textContent = ajustes.ejercicio + ' s';
+  $('v-descanso').textContent = ajustes.descanso + ' s';
+  $('v-series').textContent = ajustes.series;
+  const s = ajustes.series * ajustes.ejercicio + (ajustes.series - 1) * ajustes.descanso;
+  $('total').textContent = 'Duración total: ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+document.querySelectorAll('.mm').forEach(b => b.onclick = () => {
+  const k = b.dataset.k, [min, max] = limites[k];
+  ajustes[k] = Math.min(max, Math.max(min, ajustes[k] + Number(b.dataset.d)));
+  try { localStorage.setItem('tabata', JSON.stringify(ajustes)); } catch (e) {}
+  pintarAjustes();
+});
+
+// ---- Voz en castellano ----
+const voces = () => window.speechSynthesis ? speechSynthesis.getVoices() : [];
+voces();
+function decir(texto) {
+  if (!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const f = new SpeechSynthesisUtterance(texto);
+  f.lang = 'es-ES';
+  const voz = voces().find(v => v.lang.replace('_', '-') === 'es-ES');
+  if (voz) f.voice = voz;
+  speechSynthesis.speak(f);
+}
+
+// ---- Pantalla siempre encendida ----
+let bloqueo = null;
+async function pantallaEncendida(si) {
+  try {
+    if (si) bloqueo = await navigator.wakeLock.request('screen');
+    else if (bloqueo) { await bloqueo.release(); bloqueo = null; }
+  } catch (e) {}
+}
+
+// ---- Temporizador ----
+const nombres = { preparacion: 'PREPÁRATE', ejercicio: 'EJERCICIO', descanso: 'DESCANSO' };
+const numeros = { 5: 'cinco', 4: 'cuatro', 3: 'tres', 2: 'dos', 1: 'uno' };
+let fases = [], reloj = null, inicio = 0, acumulado = 0, aviso = '';
+
+function ver(id) { ['ajustes', 'crono', 'final'].forEach(s => $(s).hidden = s !== id); }
+
+function empezar() {
+  fases = [{ tipo: 'preparacion', dur: 8, serie: 1 }];
+  for (let n = 1; n <= ajustes.series; n++) {
+    fases.push({ tipo: 'ejercicio', dur: ajustes.ejercicio, serie: n });
+    if (n < ajustes.series) fases.push({ tipo: 'descanso', dur: ajustes.descanso, serie: n + 1 });
+  }
+  acumulado = 0; aviso = '';
+  ver('crono');
+  arrancar();   // la primera frase sale del propio toque, como exige iOS
+}
+function arrancar() {
+  inicio = Date.now();
+  $('pausa').textContent = 'Pausa';
+  pantallaEncendida(true);
+  reloj = setInterval(actualizar, 100);
+  actualizar();
+}
+function parar() {
+  clearInterval(reloj); reloj = null;
+  pantallaEncendida(false);
+}
+function pausar() {
+  if (!reloj) return;
+  acumulado += Date.now() - inicio;
+  parar();
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  $('pausa').textContent = 'Reanudar';
+}
+function actualizar() {
+  let t = (acumulado + Date.now() - inicio) / 1000, i = 0;
+  while (i < fases.length && t >= fases[i].dur) { t -= fases[i].dur; i++; }
+  if (i === fases.length) {
+    parar(); ver('final');
+    decir('Entrenamiento completado. ¡Buen trabajo!');
+    return;
+  }
+  const f = fases[i], resto = Math.ceil(f.dur - t);
+  $('crono').className = f.tipo;
+  $('titulo').textContent = nombres[f.tipo];
+  $('restante').textContent = resto;
+  $('serie').textContent = 'Serie ' + f.serie + ' de ' + ajustes.series;
+
+  const clave = i + '-' + resto;
+  if (clave === aviso) return;
+  aviso = clave;
+  if (numeros[resto]) decir(numeros[resto]);          // cuenta atrás de inicio y final
+  else if (resto === f.dur) {
+    if (f.tipo === 'preparacion') decir('Prepárate');
+    else if (f.tipo === 'ejercicio') decir('¡Ya!');
+    else decir(f.dur >= 8 ? 'Descanso' : 'Para');
+  }
+}
+
+$('empezar').onclick = empezar;
+$('pausa').onclick = () => reloj ? pausar() : arrancar();
+$('parar').onclick = () => { parar(); if (window.speechSynthesis) speechSynthesis.cancel(); ver('ajustes'); };
+$('volver').onclick = () => ver('ajustes');
+document.addEventListener('visibilitychange', () => { if (document.hidden) pausar(); });
+
+pintarAjustes();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
