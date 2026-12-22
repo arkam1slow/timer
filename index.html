@@ -45,7 +45,7 @@
     <div><button class="mm" data-k="descanso" data-d="-5" aria-label="Menos descanso">−</button><button class="mm" data-k="descanso" data-d="5" aria-label="Más descanso">+</button></div></div>
   <div class="fila"><div><span>Series</span><b id="v-series"></b></div>
     <div><button class="mm" data-k="series" data-d="-1" aria-label="Menos series">−</button><button class="mm" data-k="series" data-d="1" aria-label="Más series">+</button></div></div>
-  <div class="fila"><div><span>Voz</span><select id="voz"></select></div>
+  <div class="fila"><div><span>Voz</span><select id="voz"><option value="mujer">Mujer</option><option value="hombre">Hombre</option></select></div>
     <button class="mm" id="probar" aria-label="Probar voz">▶</button></div>
   <div id="total"></div>
   <button class="grande" id="empezar">EMPEZAR</button>
@@ -66,6 +66,7 @@
   <button class="grande" id="volver">Volver</button>
 </section>
 
+<script src="voces.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const limites = { ejercicio: [10, 600], descanso: [5, 600], series: [1, 50] };
@@ -86,37 +87,48 @@ document.querySelectorAll('.mm').forEach(b => b.onclick = () => {
   pintarAjustes();
 });
 
-// ---- Voz en castellano ----
-const voces = () => window.speechSynthesis
-  ? speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith('es')) : [];
-// Primero las de mayor calidad y las de España
-const nota = v => (/premium|enhanced|mejorad|siri/i.test(v.name + v.voiceURI) ? 2 : 0)
-  + (v.lang.replace('_', '-') === 'es-ES' ? 1 : 0);
-let elegida = '';
-try { elegida = localStorage.getItem('tabata-voz') || ''; } catch (e) {}
-const vozActual = () => voces().find(v => v.voiceURI === elegida) || voces().sort((a, b) => nota(b) - nota(a))[0];
-function pintarVoces() {
-  const actual = vozActual();
-  $('voz').replaceChildren(...voces().sort((a, b) => nota(b) - nota(a)).map(v =>
-    new Option(v.name + ' (' + v.lang + ')', v.voiceURI, false, v === actual)));
+// ---- Voz en castellano (audios incluidos en la app) ----
+let voz = 'mujer';
+try { if (localStorage.getItem('tabata-voz') === 'hombre') voz = 'hombre'; } catch (e) {}
+let ctx = null, sonando = null, turno = 0;
+const cache = {};
+
+// iOS solo deja sonar el audio si se activa desde un toque
+function despertarAudio() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (navigator.audioSession) navigator.audioSession.type = 'transient';
+  if (ctx.state !== 'running') ctx.resume();
+  for (const k in AUDIOS[voz]) cargar(k);
 }
+function cargar(k) {
+  const id = voz + '-' + k;
+  if (!cache[id]) {
+    const bytes = Uint8Array.from(atob(AUDIOS[voz][k]), c => c.charCodeAt(0));
+    cache[id] = new Promise((ok, mal) => ctx.decodeAudioData(bytes.buffer, ok, mal));
+  }
+  return cache[id];
+}
+function callar() {
+  turno++;
+  if (sonando) { sonando.stop(); sonando = null; }
+}
+async function decir(k) {
+  callar();
+  const mio = turno;
+  const audio = await cargar(k);
+  if (mio !== turno) return;
+  sonando = ctx.createBufferSource();
+  sonando.buffer = audio;
+  sonando.connect(ctx.destination);
+  sonando.start();
+}
+$('voz').value = voz;
 $('voz').onchange = () => {
-  elegida = $('voz').value;
-  try { localStorage.setItem('tabata-voz', elegida); } catch (e) {}
-  decir('Cinco, cuatro, tres, dos, uno. ¡Ya!');
+  voz = $('voz').value;
+  try { localStorage.setItem('tabata-voz', voz); } catch (e) {}
+  despertarAudio(); decir('preparate');
 };
-$('probar').onclick = () => decir('Cinco, cuatro, tres, dos, uno. ¡Ya!');
-pintarVoces();
-if (window.speechSynthesis) speechSynthesis.onvoiceschanged = pintarVoces;
-function decir(texto) {
-  if (!window.speechSynthesis) return;
-  speechSynthesis.cancel();
-  const f = new SpeechSynthesisUtterance(texto);
-  f.lang = 'es-ES';
-  const voz = vozActual();
-  if (voz) { f.voice = voz; f.lang = voz.lang; }
-  speechSynthesis.speak(f);
-}
+$('probar').onclick = () => { despertarAudio(); decir('preparate'); };
 
 // ---- Pantalla siempre encendida ----
 let bloqueo = null;
@@ -129,7 +141,6 @@ async function pantallaEncendida(si) {
 
 // ---- Temporizador ----
 const nombres = { preparacion: 'PREPÁRATE', ejercicio: 'EJERCICIO', descanso: 'DESCANSO' };
-const numeros = { 5: 'cinco', 4: 'cuatro', 3: 'tres', 2: 'dos', 1: 'uno' };
 let fases = [], reloj = null, inicio = 0, acumulado = 0, aviso = '';
 
 function ver(id) { ['ajustes', 'crono', 'final'].forEach(s => $(s).hidden = s !== id); }
@@ -145,6 +156,7 @@ function empezar() {
   arrancar();   // la primera frase sale del propio toque, como exige iOS
 }
 function arrancar() {
+  despertarAudio();
   inicio = Date.now();
   $('pausa').textContent = 'Pausa';
   pantallaEncendida(true);
@@ -159,7 +171,7 @@ function pausar() {
   if (!reloj) return;
   acumulado += Date.now() - inicio;
   parar();
-  if (window.speechSynthesis) speechSynthesis.cancel();
+  callar();
   $('pausa').textContent = 'Reanudar';
 }
 function actualizar() {
@@ -167,7 +179,7 @@ function actualizar() {
   while (i < fases.length && t >= fases[i].dur) { t -= fases[i].dur; i++; }
   if (i === fases.length) {
     parar(); ver('final');
-    decir('Entrenamiento completado. ¡Buen trabajo!');
+    decir('fin');
     return;
   }
   const f = fases[i], resto = Math.ceil(f.dur - t);
@@ -179,17 +191,17 @@ function actualizar() {
   const clave = i + '-' + resto;
   if (clave === aviso) return;
   aviso = clave;
-  if (numeros[resto]) decir(numeros[resto]);          // cuenta atrás de inicio y final
+  if (resto <= 5) decir(String(resto));          // cuenta atrás de inicio y final
   else if (resto === f.dur) {
-    if (f.tipo === 'preparacion') decir('Prepárate');
-    else if (f.tipo === 'ejercicio') decir('¡Ya!');
-    else decir(f.dur >= 8 ? 'Descanso' : 'Para');
+    if (f.tipo === 'preparacion') decir('preparate');
+    else if (f.tipo === 'ejercicio') decir('ya');
+    else decir(f.dur >= 8 ? 'descanso' : 'para');
   }
 }
 
 $('empezar').onclick = empezar;
 $('pausa').onclick = () => reloj ? pausar() : arrancar();
-$('parar').onclick = () => { parar(); if (window.speechSynthesis) speechSynthesis.cancel(); ver('ajustes'); };
+$('parar').onclick = () => { parar(); callar(); ver('ajustes'); };
 $('volver').onclick = () => ver('ajustes');
 document.addEventListener('visibilitychange', () => { if (document.hidden) pausar(); });
 
