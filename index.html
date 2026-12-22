@@ -24,6 +24,7 @@
   .fila span { color: #aaa; font-size: 15px; display: block; text-align: left; }
   .fila b { font-size: 30px; display: block; text-align: left; font-variant-numeric: tabular-nums; }
   button { font: inherit; color: #fff; border: 0; background: #3a3a3c; border-radius: 14px; cursor: pointer; }
+  select { font: inherit; max-width: 250px; background: #3a3a3c; color: #fff; border: 0; border-radius: 8px; padding: 8px; }
   .mm { width: 56px; height: 56px; font-size: 30px; margin-left: 8px; }
   .grande { width: 100%; max-width: 420px; padding: 20px; font-size: 24px; font-weight: 700; background: #d92d20; }
   #crono.preparacion { background: #b85c00; }
@@ -44,6 +45,8 @@
     <div><button class="mm" data-k="descanso" data-d="-5" aria-label="Menos descanso">−</button><button class="mm" data-k="descanso" data-d="5" aria-label="Más descanso">+</button></div></div>
   <div class="fila"><div><span>Series</span><b id="v-series"></b></div>
     <div><button class="mm" data-k="series" data-d="-1" aria-label="Menos series">−</button><button class="mm" data-k="series" data-d="1" aria-label="Más series">+</button></div></div>
+  <div class="fila"><div><span>Voz</span><select id="voz"></select></div>
+    <button class="mm" id="probar" aria-label="Probar voz">▶</button></div>
   <div id="total"></div>
   <button class="grande" id="empezar">EMPEZAR</button>
 </section>
@@ -84,15 +87,34 @@ document.querySelectorAll('.mm').forEach(b => b.onclick = () => {
 });
 
 // ---- Voz en castellano ----
-const voces = () => window.speechSynthesis ? speechSynthesis.getVoices() : [];
-voces();
+const voces = () => window.speechSynthesis
+  ? speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith('es')) : [];
+// Primero las de mayor calidad y las de España
+const nota = v => (/premium|enhanced|mejorad|siri/i.test(v.name + v.voiceURI) ? 2 : 0)
+  + (v.lang.replace('_', '-') === 'es-ES' ? 1 : 0);
+let elegida = '';
+try { elegida = localStorage.getItem('tabata-voz') || ''; } catch (e) {}
+const vozActual = () => voces().find(v => v.voiceURI === elegida) || voces().sort((a, b) => nota(b) - nota(a))[0];
+function pintarVoces() {
+  const actual = vozActual();
+  $('voz').replaceChildren(...voces().sort((a, b) => nota(b) - nota(a)).map(v =>
+    new Option(v.name + ' (' + v.lang + ')', v.voiceURI, false, v === actual)));
+}
+$('voz').onchange = () => {
+  elegida = $('voz').value;
+  try { localStorage.setItem('tabata-voz', elegida); } catch (e) {}
+  decir('Cinco, cuatro, tres, dos, uno. ¡Ya!');
+};
+$('probar').onclick = () => decir('Cinco, cuatro, tres, dos, uno. ¡Ya!');
+pintarVoces();
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = pintarVoces;
 function decir(texto) {
   if (!window.speechSynthesis) return;
   speechSynthesis.cancel();
   const f = new SpeechSynthesisUtterance(texto);
   f.lang = 'es-ES';
-  const voz = voces().find(v => v.lang.replace('_', '-') === 'es-ES');
-  if (voz) f.voice = voz;
+  const voz = vozActual();
+  if (voz) { f.voice = voz; f.lang = voz.lang; }
   speechSynthesis.speak(f);
 }
 
